@@ -1,0 +1,112 @@
+diff --git a/node_modules/playwright-core/lib/coreBundle.js b/node_modules/playwright-core/lib/coreBundle.js
+index 0758162..fc01c9f 100644
+--- a/node_modules/playwright-core/lib/coreBundle.js
++++ b/node_modules/playwright-core/lib/coreBundle.js
+@@ -72955,6 +72955,12 @@ async function innerOpenDashboardApp(options) {
+   await page.goto(server.url);
+   return { page, server };
+ }
++async function serveDashboardHeadless(options) {
++  const server = await startDashboardServer(new RegistrySessionProvider(), options);
++  void server.reveal(options).catch(() => {
++  });
++  return { page: void 0, server };
++}
+ async function launchApp2(appName, options) {
+   const channel = findChromiumChannelBestEffort("javascript");
+   const context2 = await playwright.chromium.launchPersistentContext("", {
+@@ -73069,15 +73075,6 @@ async function openDashboardApp() {
+   process.on("unhandledRejection", (error) => {
+     console.error("Unhandled promise rejection:", error);
+   });
+-  if (options.port !== void 0) {
+-    const server2 = await startDashboardServer(new RegistrySessionProvider(), options);
+-    void server2.reveal(options).catch(() => {
+-    });
+-    console.log(`Listening on ${server2.url}`);
+-    await new Promise((f) => process.stdout.write("", f));
+-    selfDestructOnParentGone();
+-    return;
+-  }
+   const stopSelfDestruct = selfDestructOnParentGone();
+   const acquired = await acquireSingleton(options);
+   if (acquired.role === "loser") {
+@@ -73089,16 +73086,24 @@ async function openDashboardApp() {
+   const { server } = acquired;
+   process.on("exit", () => server.close());
+   try {
+-    await startApp(server, options);
+-    stopSelfDestruct();
+-    console.log(`Dashboard is running pid=${process.pid}`);
++    const headless = options.port !== void 0;
++    const open = headless ? serveDashboardHeadless : innerOpenDashboardApp;
++    const state = await startApp(server, options, open);
++    if (headless) {
++      console.log(`Listening on ${state.server.url}`);
++      console.log(`Waiting for dashboard connection`);
++      console.log(`Dashboard is running pid=${process.pid}`);
++    } else {
++      stopSelfDestruct();
++      console.log(`Dashboard is running pid=${process.pid}`);
++    }
+   } catch (error) {
+     console.log(error);
+     gracefullyProcessExitDoNotHang(1);
+   }
+ }
+-async function startApp(server, options) {
+-  const statePromise = innerOpenDashboardApp(options);
++async function startApp(server, options, open = innerOpenDashboardApp) {
++  const statePromise = open(options);
+   server.on("connection", (socket) => {
+     let buffer = "";
+     socket.on("data", async (data) => {
+@@ -73137,7 +73142,8 @@ async function startApp(server, options) {
+       } else {
+         try {
+           await page?.bringToFront();
+-          await dashboard.reveal(parsed);
++          void dashboard.reveal(parsed).catch(() => {
++          });
+           socket.end(JSON.stringify({ pid: process.pid }) + "\n");
+         } catch (e) {
+           socket.end(e);
+@@ -73145,7 +73151,7 @@ async function startApp(server, options) {
+       }
+     });
+   });
+-  await statePromise;
++  return await statePromise;
+ }
+ async function openDashboardForContext(context2) {
+   const server = await startDashboardServer(new IdentitySessionProvider(context2), {});
+diff --git a/node_modules/playwright-core/lib/tools/cli-client/program.js b/node_modules/playwright-core/lib/tools/cli-client/program.js
+index 325d4b9..c3dc363 100644
+--- a/node_modules/playwright-core/lib/tools/cli-client/program.js
++++ b/node_modules/playwright-core/lib/tools/cli-client/program.js
+@@ -198,8 +198,23 @@ async function program(options) {
+         const entry = registry.entry(clientInfo, sessionName);
+         if (!entry)
+           output.errorBrowserNotOpenForTool(sessionName);
+-        args.raw = true;
+-        const text = await runInSession(entry, clientInfo, args, output);
++        const annotateArgs = [
++          daemonScript,
++          `--annotate`,
++          `--workspaceDir=${clientInfo.workspaceDir ?? ""}`,
++          `--sessionName=${sessionName}`
++        ];
++        const annotateChild = (0, import_child_process.spawn)(process.execPath, annotateArgs, {
++          stdio: ["pipe", "pipe", "ignore"]
++        });
++        const text = await new Promise((resolve, reject) => {
++          let outLog = "";
++          annotateChild.stdout.on("data", (data) => {
++            outLog += data.toString();
++          });
++          annotateChild.once("exit", () => resolve(outLog.trim()));
++          annotateChild.once("error", reject);
++        });
+         output.toolResult(text);
+         return;
+       }

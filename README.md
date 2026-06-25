@@ -115,6 +115,23 @@ playwright-cli show
 
 <img width="1107" height="729" alt="Image" src="https://github.com/user-attachments/assets/99df739d-106a-4520-b004-bb315db41da7" />
 
+### Headless dashboard (devcontainers / no display)
+
+When there is no display to open a window — e.g. a headless devcontainer — run the
+dashboard as a long-lived service on a port instead. It serves the same dashboard
+over HTTP (open the printed URL in your browser) and owns the single dashboard
+instance for the machine:
+
+```bash
+playwright-cli show --port=3000   # serves headless; prints "Listening on http://localhost:3000"
+```
+
+With that daemon running, `playwright-cli show --annotate` routes the UI review /
+design-feedback request to it (over its local unix socket) instead of opening a
+second dashboard, so the human reviews in the tab they already have open. The
+first annotate blocks until a dashboard tab is connected (nothing to annotate with
+nobody watching).
+
 The dashboard opens a window with two views:
 
 - **Session grid** — shows all active sessions grouped by workspace, each with a live screencast
